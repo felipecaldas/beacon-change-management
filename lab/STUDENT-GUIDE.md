@@ -203,9 +203,13 @@ chmod +x install.sh run.sh
   --agent-id   "$AGENT_ID" \
   --agent-name "Lab agent" \
   --tenant-id  "$TENANT_ID" \
-  --cloud-endpoint "$TENANT_URL" \
+  --cloud-endpoint "$TENANT_URL/agent-controller" \
   --bootstrap-token "<paste the bootstrap token>"
 ```
+
+`--cloud-endpoint` is the agent controller, not the bare tenant URL.
+It is your `TENANT_URL` plus `/agent-controller`, for example `https://<your-tenant>.platform.bmc.com/agent-controller`.
+With the bare tenant URL, registration fails with `404 Not Found`.
 
 Rules for this step:
 - Always start the stack with `./run.sh`.
@@ -512,6 +516,7 @@ Both files are known to Beacon here, so this PR can turn green once the owners a
 
 | What you see | Likely cause | Fix |
 |---|---|---|
+| `run.sh` says `Registration rejected (404) ... {"detail":"Not Found"}` | `--cloud-endpoint` is the bare tenant URL | Run `./run.sh --stop`, then run `./run.sh` again with `--cloud-endpoint "$TENANT_URL/agent-controller"`. The 404 does not use up the bootstrap token. |
 | `ingestion_503_total` goes up | You sent lineage too soon after issuing the token | Wait 30 seconds, run the DAG again |
 | `ingestion_401_total` goes up | Wrong or old `bdi_` token | Issue a new one, restart with `./install-airflow.sh` |
 | `ingestion_accepted_total` stays 0 | Airflow cannot reach the executor | Run `--check`. The compose file already maps `host.docker.internal` for Linux. |
