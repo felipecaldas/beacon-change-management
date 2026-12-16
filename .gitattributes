@@ -1,0 +1,3 @@
+# Shell scripts run in bash (Linux, macOS, WSL). Keep LF line endings even on a
+# Windows checkout, or bash fails with "$'\r': command not found".
+*.sh text eol=lf

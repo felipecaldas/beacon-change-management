@@ -211,10 +211,18 @@ chmod +x install.sh run.sh
 It is your `TENANT_URL` plus `/agent-controller`, for example `https://<your-tenant>.platform.bmc.com/agent-controller`.
 With the bare tenant URL, registration fails with `404 Not Found`.
 
+On Linux or WSL, `run.sh` may stop with `agent-data must be writable by uid 1500`.
+The containers run as user 1500. Give the folder to that user, then run `./run.sh` again:
+```bash
+sudo chown -R 1500:1500 agent-data
+```
+`run.sh` stops before it uses the bootstrap token, so the token still works.
+
 Rules for this step:
 - Always start the stack with `./run.sh`.
 - **Never** run a bare `docker compose up` in this folder. It tears down the running containers.
 - The bootstrap token works once. After a good start, the agent keeps its own credentials.
+- To restart later, run the same `./run.sh` command **without** `--bootstrap-token`. With the flag, the agent registers again and uses up a new token.
 
 ### 2.3 Check it
 
@@ -226,6 +234,10 @@ curl -sk https://localhost:9001/health
 You want:
 - `executor-core` shows `healthy`.
 - The health JSON has `"status": "ok"`.
+
+`docker ps` should also show `beacon-executor`, `dq-sidecar`, `discovery-executor` and `evidence-executor`.
+After Docker Desktop restarts, only `executor-core` comes back. The other four stay stopped.
+Lineage still reaches Beacon without them, but run `./run.sh` again (without `--bootstrap-token`) to bring them back.
 
 In Beacon, open **Remote Executors**. Your agent shows as a card.
 The card should say **Healthy**, and the top boxes should show 1 registered and 1 healthy.
@@ -370,6 +382,7 @@ You should find:
 | `copy_orders` | Task (data job) |
 | `orders_report`, `build_report` | The second DAG and task |
 | `orders.public.orders` and `orders.public.orders_clean` | Two SQLite tables made by the SQL step, platform `sqlite` |
+| `sqlite_default.main.orders` and `sqlite_default.main.orders_clean` | The same two tables under a second name, platform `sqlite`. The impact report uses these names. |
 | `data/input/orders.csv` | Dataset, platform `git` |
 | `data/output/orders_clean.csv` | Dataset, platform `airflow` |
 | `data/output/orders_report.csv` | Dataset, platform `airflow` |
@@ -445,6 +458,21 @@ The report lists every API call it made.
 The token shows as `****` plus its last 4 characters, never in full.
 
 Pull requests from **forks** do not get secrets. Use a branch in the same repo.
+A pull request between two branches of your own repo does get them, even if your repo is itself a fork.
+
+### If your repo is a fork
+
+Part 1 makes a new repo. If you forked the starter repo on GitHub instead, do these three things too:
+
+1. GitHub does not run workflows on a fork until you turn them on.
+   Open the **Actions** tab of your repo and click **I understand my workflows, go ahead and enable them**.
+2. `gh` sends pull requests to the repo you forked from. Point it at your own repo:
+   ```bash
+   gh repo set-default <you>/change-management
+   ```
+   On github.com, change **base repository** to your repo before you click **Create pull request**.
+3. Turning workflows on does not run them for pull requests that are already open.
+   Close and reopen those pull requests to start the check.
 
 ---
 
@@ -463,7 +491,7 @@ Pull requests from **forks** do not get secrets. Use a branch in the same repo.
    inlets=[Dataset("git", "data/input/returns.csv")],
    ```
 3. **Do not run this DAG in Airflow.** The test only works while Beacon has never seen `returns.csv`.
-4. Commit, push, and open a pull request into `main`.
+4. Commit, push, and open a pull request into `main` of **your** repo (see Part 7 if your repo is a fork).
 5. Wait about a minute. Open the PR and read the description. The report is at the bottom.
 
 You should see:
@@ -496,19 +524,34 @@ Both files are known to Beacon here, so this PR can turn green once the owners a
 1. In Beacon, open each of these assets and add an owner. (The owner box is on the asset page. Its name can differ a little in your tenant.)
    - `data/input/orders.csv`
    - `data/output/orders_clean.csv`
+
+   The owner can be a person or a group. Your tenant may only offer groups, for example `operator-group`. A group works.
 2. If the owner's Beacon id is the same as a GitHub login, nothing else is needed.
 3. If they differ, map them in `.github/beacon-owners.json`:
    ```json
    {
      "owners": {
-       "alice@example.com": "alice-gh"
+       "alice@example.com": "alice-gh",
+       "operator-group": "alice-gh"
      }
    }
    ```
-   (Beacon owner on the left, GitHub login on the right.)
+   (Beacon owner on the left, GitHub login on the right. For a group, use its name.)
 4. The GitHub user must be a collaborator on the repo to be a reviewer.
 5. GitHub does not let the PR author review their own PR. If the owner opened the PR, the report says so.
-6. Re-run the check on the Test B PR. The `beacon: missing owner` label goes away.
+6. Re-run the check on the Test B PR. It turns green.
+
+What each part of the result needs:
+
+| Result | Needs |
+|---|---|
+| The check turns green | An owner on the two files the DAG reads and writes: `orders.csv` and `orders_clean.csv` |
+| The `beacon: missing owner` label goes away | An owner on **every** asset in the lineage. Also add one to `data/output/orders_report.csv`, `sqlite_default.main.orders` and `sqlite_default.main.orders_clean`. |
+| A review request | An owner that maps to a GitHub collaborator who did not open the PR |
+
+**Re-run** only picks up changes you make in Beacon.
+If you change `.github/beacon-owners.json` on `main`, a re-run still uses the old file.
+Bring the PR branch up to date with `main` instead (on the PR page, **Update branch**, or `gh pr update-branch <number>`). That starts a new check with the new file.
 
 ---
 
@@ -517,6 +560,9 @@ Both files are known to Beacon here, so this PR can turn green once the owners a
 | What you see | Likely cause | Fix |
 |---|---|---|
 | `run.sh` says `Registration rejected (404) ... {"detail":"Not Found"}` | `--cloud-endpoint` is the bare tenant URL | Run `./run.sh --stop`, then run `./run.sh` again with `--cloud-endpoint "$TENANT_URL/agent-controller"`. The 404 does not use up the bootstrap token. |
+| `run.sh` says `agent-data ... must be writable by uid 1500` | The containers run as user 1500 | `sudo chown -R 1500:1500 agent-data`, then run `./run.sh` again. The token is not used up. |
+| `docker ps` shows only `executor-core`, the other four are `Exited` | Docker Desktop restarted | Run `./run.sh` again, without `--bootstrap-token` |
+| `install-airflow.sh: $'\r': command not found` | The repo was cloned on Windows, so the script has Windows line endings | Clone the repo inside WSL, or run `sed -i 's/\r$//' install-airflow.sh` |
 | `ingestion_503_total` goes up | You sent lineage too soon after issuing the token | Wait 30 seconds, run the DAG again |
 | `ingestion_401_total` goes up | Wrong or old `bdi_` token | Issue a new one, restart with `./install-airflow.sh` |
 | `ingestion_accepted_total` stays 0 | Airflow cannot reach the executor | Run `--check`. The compose file already maps `host.docker.internal` for Linux. |
@@ -526,6 +572,10 @@ Both files are known to Beacon here, so this PR can turn green once the owners a
 | DAG and task appear but no files | Datasets not declared | Check `inlets` and `outlets` |
 | `No module named datahub_airflow_plugin` | Wheels not in the image | Put both wheels in `airflow/wheels/`, rebuild |
 | The Action says `BEACON_API_TOKEN secret is not set` | Missing secret, or PR from a fork | Part 7; use a branch in the same repo |
+| No check runs at all on your pull request | Your repo is a fork, and workflows are off | Part 7, "If your repo is a fork" |
+| `gh pr create` opens the PR in the repo you forked from | `gh` uses the parent repo by default | `gh repo set-default <you>/change-management` |
+| The report still lists an owner as "no matching GitHub collaborator" after you edited `beacon-owners.json` | A re-run uses the old file | Update the PR branch from `main` (Part 9) |
+| The check is green, but the `beacon: missing owner` label stays | Another asset in the lineage has no owner | Add an owner to every asset the report lists as **No owner** |
 | `401` from the Action | Beacon API token expired or wrong | Make a new one in Part 6 |
 | Action says "not found in Beacon" for a file you expect | No DAG run has created it yet | Run the DAG, then re-run the check |
 | No column lineage | Datasets have no full column list | Known limit of this lab |
